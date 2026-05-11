@@ -67,12 +67,22 @@ class Svg(Exporter):
                 print(self.svg_base.format(width=self.page_size.x*1000, height=self.page_size.y*1000), file=f)
                 if (self.pagemode=="TWOSIDE" or self.pagemode=="SEPARATE"):
                     pageoffset_texture = 0
-                    pageoffset_cuts = self.page_size.x + 0.010
+                    pageoffset_cutings = self.page_size.x + 0.010
                     namedpages = [
                         self.page_base.format(x=pageoffset_texture*1000,width=self.page_size.x*1000, height=self.page_size.y*1000, pageid="texure page"),
-                        self.page_base.format(x=pageoffset_cuts*1000,width=self.page_size.x*1000, height=self.page_size.y*1000, pageid="cuts page"),
+                        self.page_base.format(x=pageoffset_cutings*1000,width=self.page_size.x*1000, height=self.page_size.y*1000, pageid="cutings page"),
                     ]
                     print(self.namedview_base.format(pages = ''.join(namedpages)), file=f)
+                else:
+                    pageoffset_texture = 0
+                    pageoffset_cutings = 0
+
+                if self.pagemode=="TWOSIDE":
+                    mirror_matrix = "scale(-1,1)"
+                    pageoffset_cutings += self.page_size.x
+                else:
+                    mirror_matrix = ""
+                
                 print(self.css_base.format(**styleargs), file=f)
                 if page.image_path:
                     print(
@@ -112,6 +122,8 @@ class Svg(Exporter):
                                 y=1000 * (self.page_size.y - island.pos.y - self.margin.y - 0.2 * self.text_size),
                                 label=island.title),
                             file=f)
+                            
+                    print("<g transform='translate({0:.4f},0) {1}' >".format(pageoffset_cutings*1000, mirror_matrix), file=f)
 
                     data_markers, data_stickerfill = [], []
                     for marker in island.markers:
@@ -123,6 +135,7 @@ class Svg(Exporter):
                                     label=marker.text,
                                     pos=self.format_vertex(marker.center + island.pos),
                                     mat=format_matrix(marker.rot),
+                                    mirror = mirror_matrix,
                                     size=marker.width * 1000))
                         elif isinstance(marker, Arrow):
                             size = marker.size * 1000
@@ -132,12 +145,14 @@ class Svg(Exporter):
                                 arrow_pos=self.format_vertex(marker.center + island.pos),
                                 scale=size,
                                 pos=self.format_vertex(position + island.pos - marker.size * Vector((0, 0.4))),
-                                mat=format_matrix(size * marker.rot)))
+                                mat=format_matrix(size * marker.rot),  
+                                mirror = mirror_matrix))
                         elif isinstance(marker, NumberAlone):
                             data_markers.append(self.text_transformed_tag.format(
                                 label=marker.text,
                                 pos=self.format_vertex(marker.center + island.pos),
                                 mat=format_matrix(marker.rot),
+                                mirror = mirror_matrix,
                                 size=marker.size * 1000))
                     if data_stickerfill and self.style.sticker_color[3] > 0:
                         print("<path class='sticker' d='", rows(data_stickerfill), "'/>", file=f)
@@ -195,6 +210,8 @@ class Svg(Exporter):
                         print(rows(data_markers), file=f)
                     print("</g>", file=f)
 
+                    print("</g>", file=f)
+
                 if len(page.islands) > 1:
                     print("</g>", file=f)
                 print("</svg>", file=f)
@@ -202,8 +219,8 @@ class Svg(Exporter):
     image_linked_tag = "<image transform='translate({pos})' width='{width:.6f}' height='{height:.6f}' xlink:href='{path}'/>"
     image_embedded_tag = "<image transform='translate({pos})' width='{width:.6f}' height='{height:.6f}' xlink:href='data:image/png;base64,"
     text_tag = "<text transform='translate({x} {y})' style='font-size:{size:.2f}'><tspan>{label}</tspan></text>"
-    text_transformed_tag = "<text transform='matrix({mat} {pos})' style='font-size:{size:.2f}'><tspan>{label}</tspan></text>"
-    arrow_marker_tag = "<g><path transform='matrix({mat} {arrow_pos})' class='arrow' d='M 0 0 L 1 1 L 0 0.25 L -1 1 Z'/>" \
+    text_transformed_tag = "<text transform='matrix({mat} {pos}) {mirror}' style='font-size:{size:.2f}'><tspan>{label}</tspan></text>"
+    arrow_marker_tag = "<g><path transform='matrix({mat} {arrow_pos}) {mirror}' class='arrow' d='M 0 0 L 1 1 L 0 0.25 L -1 1 Z'/>" \
         "<text transform='translate({pos})' style='font-size:{scale:.2f}'><tspan>{index}</tspan></text></g>"
 
     svg_base = """<?xml version='1.0' encoding='UTF-8' standalone='no'?>
