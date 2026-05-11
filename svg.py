@@ -65,6 +65,14 @@ class Svg(Exporter):
             page_filename = "{}_{}.svg".format(filename[:filename.rfind(".svg")], page.name) if len(mesh.pages) > 1 else filename
             with open(page_filename, 'w') as f:
                 print(self.svg_base.format(width=self.page_size.x*1000, height=self.page_size.y*1000), file=f)
+                if (self.pagemode=="TWOSIDE" or self.pagemode=="SEPARATE"):
+                    pageoffset_texture = 0
+                    pageoffset_cuts = self.page_size.x + 0.010
+                    namedpages = [
+                        self.page_base.format(x=pageoffset_texture*1000,width=self.page_size.x*1000, height=self.page_size.y*1000, pageid="texure page"),
+                        self.page_base.format(x=pageoffset_cuts*1000,width=self.page_size.x*1000, height=self.page_size.y*1000, pageid="cuts page"),
+                    ]
+                    print(self.namedview_base.format(pages = ''.join(namedpages)), file=f)
                 print(self.css_base.format(**styleargs), file=f)
                 if page.image_path:
                     print(
@@ -202,6 +210,24 @@ class Svg(Exporter):
     <svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' version='1.1'
     width='{width:.2f}mm' height='{height:.2f}mm' viewBox='0 0 {width:.2f} {height:.2f}'>"""
 
+    namedview_base = """<sodipodi:namedview
+      id="namedview"
+      pagecolor="#ffffff"
+      bordercolor="#666666"
+      borderopacity="1.0"
+      inkscape:document-units="mm" >
+      {pages}
+    </sodipodi:namedview>
+    """
+
+    page_base = """<inkscape:page
+        x='{x:.2f}'
+        y='0'
+        width='{width:.2f}'
+        height='{height:.2f}'
+        id='{pageid}' />
+        """
+ 
     css_base = """<style type="text/css">
     path {{
         fill: none;
