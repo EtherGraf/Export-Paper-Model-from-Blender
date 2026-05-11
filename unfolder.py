@@ -1251,6 +1251,7 @@ class NumberAlone:
 class Exporter:
     def __init__(self, properties):
         self.page_size = Vector((properties.output_size_x, properties.output_size_y))
+        self.pagemode = properties.output_layers
         self.style = properties.style
         margin = properties.output_margin
         self.margin = Vector((margin, margin))
