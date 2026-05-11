@@ -107,106 +107,116 @@ class Pdf(Exporter):
             "BaseFont": "Helvetica", "Encoding": "MacRomanEncoding"}
         objects = [root, catalog, font]
 
-        for page in mesh.pages:
-            commands = ["{0:.6f} 0 0 {0:.6f} 0 0 cm".format(self.mm_to_pt)]
+        if (self.pagemode=="TWOSIDE" or self.pagemode=="SEPARATE"):
+            pages = [(page,side) for page in mesh.pages for side in ["TEXTURE", "CUTINGS"]]
+        else:
+            pages = [(page,'COMBINED') for page in mesh.pages]
+             
+        for page,side in pages:
+            if self.pagemode=="TWOSIDE" and side=='CUTINGS':    #mirror the back page
+                commands = ["-{0:.6f} 0 0 {0:.6f} {1:.6f} 0 cm".format(self.mm_to_pt, page_size_pt.x)] #mirror page
+            else:
+                commands = ["{0:.6f} 0 0 {0:.6f} 0 0 cm".format(self.mm_to_pt)]
             resources = {"Font": {"F1": font}, "ExtGState": self.styles, "ProcSet": ["PDF"]}
             if any(island.embedded_image for island in page.islands):
                 resources["XObject"] = {}
                 resources["ProcSet"].append("ImageC")
             for island in page.islands:
                 commands.append("q 1 0 0 1 {0.x:.6f} {0.y:.6f} cm".format(1000*(self.margin + island.pos)))
-                if island.embedded_image:
-                    identifier = f"I{len(resources['XObject']) + 1}"
-                    commands.append(self.command_image.format(1000 * island.bounding_box, identifier))
-                    objects.append(island.embedded_image)
-                    resources["XObject"][identifier] = island.embedded_image
+                if side=='TEXTURE' or side=='COMBINED':
+                    if island.embedded_image:
+                        identifier = f"I{len(resources['XObject']) + 1}"
+                        commands.append(self.command_image.format(1000 * island.bounding_box, identifier))
+                        objects.append(island.embedded_image)
+                        resources["XObject"][identifier] = island.embedded_image
 
-                if island.title:
-                    commands += self.styling("text", do_stroke=False)
-                    commands.append(self.command_label.format(
-                        size=1000*self.text_size,
-                        x=500 * (island.bounding_box.x - self.text_width(island.title)),
-                        y=1000 * 0.2 * self.text_size,
-                        label=island.title))
-                    commands += reset_style
+                if side=='CUTINGS' or side=='COMBINED':
+                    if island.title:
+                        commands += self.styling("text", do_stroke=False)
+                        commands.append(self.command_label.format(
+                            size=1000*self.text_size,
+                            x=500 * (island.bounding_box.x - self.text_width(island.title)),
+                            y=1000 * 0.2 * self.text_size,
+                            label=island.title))
+                        commands += reset_style
 
-                data_markers, data_stickerfill = [], []
-                for marker in island.markers:
-                    if isinstance(marker, Sticker):
-                        data_stickerfill.append(line_through(marker.points) + "f")
-                        if marker.text:
-                            data_markers.append(self.command_sticker.format(
+                    data_markers, data_stickerfill = [], []
+                    for marker in island.markers:
+                        if isinstance(marker, Sticker):
+                            data_stickerfill.append(line_through(marker.points) + "f")
+                            if marker.text:
+                                data_markers.append(self.command_sticker.format(
+                                    label=marker.text,
+                                    pos=1000*marker.center,
+                                    mat=marker.rot,
+                                    align=-500 * self.text_width(marker.text, marker.width),
+                                    size=1000*marker.width))
+                        elif isinstance(marker, Arrow):
+                            size = 1000 * marker.size
+                            position = 1000 * (marker.center + marker.size * marker.rot @ Vector((0, -0.9)))
+                            data_markers.append(self.command_arrow.format(
+                                index=marker.text,
+                                arrow_pos=1000 * marker.center,
+                                pos=position - 1000 * Vector((0.5 * self.text_width(marker.text), 0.4 * self.text_size)),
+                                mat=size * marker.rot,
+                                size=size))
+                        elif isinstance(marker, NumberAlone):
+                            position = 1000*marker.center - 1000 * marker.rot @ Vector((0.5 * self.text_width(marker.text), 0))
+                            data_markers.append(self.command_number.format(
                                 label=marker.text,
-                                pos=1000*marker.center,
+                                pos=position,
                                 mat=marker.rot,
-                                align=-500 * self.text_width(marker.text, marker.width),
-                                size=1000*marker.width))
-                    elif isinstance(marker, Arrow):
-                        size = 1000 * marker.size
-                        position = 1000 * (marker.center + marker.size * marker.rot @ Vector((0, -0.9)))
-                        data_markers.append(self.command_arrow.format(
-                            index=marker.text,
-                            arrow_pos=1000 * marker.center,
-                            pos=position - 1000 * Vector((0.5 * self.text_width(marker.text), 0.4 * self.text_size)),
-                            mat=size * marker.rot,
-                            size=size))
-                    elif isinstance(marker, NumberAlone):
-                        position = 1000*marker.center - 1000 * marker.rot @ Vector((0.5 * self.text_width(marker.text), 0))
-                        data_markers.append(self.command_number.format(
-                            label=marker.text,
-                            pos=position,
-                            mat=marker.rot,
-                            size=1000*marker.size))
-
-                data_outer, data_convex, data_concave, data_freestyle = ([] for i in range(4))
-                outer_edges = set(island.boundary)
-                while outer_edges:
-                    data_loop = []
-                    uvedge = outer_edges.pop()
-                    while 1:
-                        if uvedge.sticker:
-                            data_loop.extend(uvedge.sticker.points[1:])
-                        else:
-                            vertex = uvedge.vb if uvedge.uvface.flipped else uvedge.va
-                            data_loop.append(vertex.co)
-                        uvedge = uvedge.neighbor_right
-                        try:
-                            outer_edges.remove(uvedge)
-                        except KeyError:
-                            break
-                    data_outer.append(line_through(data_loop) + "s")
-
-                for loop, uvedge in island.edges.items():
-                    edge = mesh.edges[loop.edge]
-                    if edge.is_cut(uvedge.uvface.face) and not uvedge.sticker:
-                        continue
-                    data_uvedge = line_through((uvedge.va.co, uvedge.vb.co)) + "S"
-                    if edge.freestyle:
-                        data_freestyle.append(data_uvedge)
-                    # each uvedge exists in two opposite-oriented variants; we want to add each only once
-                    if uvedge.sticker or uvedge.uvface.flipped != (id(uvedge.va) > id(uvedge.vb)):
-                        if abs(edge.angle) > self.angle_epsilon:
-                            edge_group = data_convex if edge.is_convex() else data_concave
-                            edge_group.append(data_uvedge)
-                if island.is_inside_out:
-                    data_convex, data_concave = data_concave, data_convex
-
-                if data_stickerfill and self.style.sticker_color[3] > 0:
-                    commands += chain(self.styling("sticker", do_stroke=False), data_stickerfill, reset_style)
-                if data_freestyle:
-                    commands += chain(self.styling("freestyle"), data_freestyle, reset_style)
-                if (data_convex or data_concave) and not self.pure_net and self.style.use_inbg:
-                    commands += chain(self.styling("inbg"), data_convex, data_concave, reset_style)
-                if data_convex:
-                    commands += chain(self.styling("convex"), data_convex, reset_style)
-                if data_concave:
-                    commands += chain(self.styling("concave"), data_concave, reset_style)
-                if data_outer:
-                    if not self.pure_net and self.style.use_outbg:
-                        commands += chain(self.styling("outbg"), data_outer, reset_style)
-                    commands += chain(self.styling("outer"), data_outer, reset_style)
-                if data_markers:
-                    commands += chain(self.styling("text", do_stroke=False), data_markers, reset_style)
+                                size=1000*marker.size))
+    
+                    data_outer, data_convex, data_concave, data_freestyle = ([] for i in range(4))
+                    outer_edges = set(island.boundary)
+                    while outer_edges:
+                        data_loop = []
+                        uvedge = outer_edges.pop()
+                        while 1:
+                            if uvedge.sticker:
+                                data_loop.extend(uvedge.sticker.points[1:])
+                            else:
+                                vertex = uvedge.vb if uvedge.uvface.flipped else uvedge.va
+                                data_loop.append(vertex.co)
+                            uvedge = uvedge.neighbor_right
+                            try:
+                                outer_edges.remove(uvedge)
+                            except KeyError:
+                                break
+                        data_outer.append(line_through(data_loop) + "s")
+    
+                    for loop, uvedge in island.edges.items():
+                        edge = mesh.edges[loop.edge]
+                        if edge.is_cut(uvedge.uvface.face) and not uvedge.sticker:
+                            continue
+                        data_uvedge = line_through((uvedge.va.co, uvedge.vb.co)) + "S"
+                        if edge.freestyle:
+                            data_freestyle.append(data_uvedge)
+                        # each uvedge exists in two opposite-oriented variants; we want to add each only once
+                        if uvedge.sticker or uvedge.uvface.flipped != (id(uvedge.va) > id(uvedge.vb)):
+                            if abs(edge.angle) > self.angle_epsilon:
+                                edge_group = data_convex if edge.is_convex() else data_concave
+                                edge_group.append(data_uvedge)
+                    if island.is_inside_out:
+                        data_convex, data_concave = data_concave, data_convex
+    
+                    if data_stickerfill and self.style.sticker_color[3] > 0:
+                        commands += chain(self.styling("sticker", do_stroke=False), data_stickerfill, reset_style)
+                    if data_freestyle:
+                        commands += chain(self.styling("freestyle"), data_freestyle, reset_style)
+                    if (data_convex or data_concave) and not self.pure_net and self.style.use_inbg:
+                        commands += chain(self.styling("inbg"), data_convex, data_concave, reset_style)
+                    if data_convex:
+                        commands += chain(self.styling("convex"), data_convex, reset_style)
+                    if data_concave:
+                        commands += chain(self.styling("concave"), data_concave, reset_style)
+                    if data_outer:
+                        if not self.pure_net and self.style.use_outbg:
+                            commands += chain(self.styling("outbg"), data_outer, reset_style)
+                        commands += chain(self.styling("outer"), data_outer, reset_style)
+                    if data_markers:
+                        commands += chain(self.styling("text", do_stroke=False), data_markers, reset_style)
                 commands += reset_style  # return from island to page coordinates
             content = "\n".join(commands)
             page = {"Type": "Page", "Parent": root, "Contents": content, "Resources": resources}
