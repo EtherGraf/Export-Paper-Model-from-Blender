@@ -83,8 +83,9 @@ class Pdf(Exporter):
             elif "stream" in obj:
                 stream = obj.pop("stream")
             if stream:
-                obj["Filter"] = "FlateDecode"
-                stream = encode(stream)
+                #obj["Filter"] = "FlateDecode"
+                #stream = encode(stream)
+                stream = stream.encode()
                 obj["Length"] = len(stream)
             byte_count += f.write(format_dict(obj, refs).encode())
             if stream:
