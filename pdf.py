@@ -2,7 +2,7 @@
 
 from itertools import chain, repeat
 from zlib import compress
-from mathutils import Vector
+from mathutils import Vector, Matrix
 from .unfolder import Sticker, Arrow, NumberAlone, Exporter
 
 class Pdf(Exporter):
@@ -115,8 +115,10 @@ class Pdf(Exporter):
         for page,side in pages:
             if self.pagemode=="TWOSIDE" and side=='CUTINGS':    #mirror the back page
                 commands = ["-{0:.6f} 0 0 {0:.6f} {1:.6f} 0 cm".format(self.mm_to_pt, page_size_pt.x)] #mirror page
+                flip = Matrix(((-1, 0), (0, 1)))
             else:
                 commands = ["{0:.6f} 0 0 {0:.6f} 0 0 cm".format(self.mm_to_pt)]
+                flip = Matrix(((1, 0), (0, 1)))
             resources = {"Font": {"F1": font}, "ExtGState": self.styles, "ProcSet": ["PDF"]}
             if any(island.embedded_image for island in page.islands):
                 resources["XObject"] = {}
@@ -148,7 +150,7 @@ class Pdf(Exporter):
                                 data_markers.append(self.command_sticker.format(
                                     label=marker.text,
                                     pos=1000*marker.center,
-                                    mat=marker.rot,
+                                    mat=marker.rot @ flip,
                                     align=-500 * self.text_width(marker.text, marker.width),
                                     size=1000*marker.width))
                         elif isinstance(marker, Arrow):
@@ -157,15 +159,16 @@ class Pdf(Exporter):
                             data_markers.append(self.command_arrow.format(
                                 index=marker.text,
                                 arrow_pos=1000 * marker.center,
-                                pos=position - 1000 * Vector((0.5 * self.text_width(marker.text), 0.4 * self.text_size)),
-                                mat=size * marker.rot,
+                                pos=position - 1000 * Vector((flip[0][0] * 0.5 * self.text_width(marker.text), 0.4 * self.text_size)),
+                                arrow_mat=size * marker.rot,
+                                mat=flip,
                                 size=size))
                         elif isinstance(marker, NumberAlone):
                             position = 1000*marker.center - 1000 * marker.rot @ Vector((0.5 * self.text_width(marker.text), 0))
                             data_markers.append(self.command_number.format(
                                 label=marker.text,
                                 pos=position,
-                                mat=marker.rot,
+                                mat=marker.rot @ flip,
                                 size=1000*marker.size))
     
                     data_outer, data_convex, data_concave, data_freestyle = ([] for i in range(4))
@@ -243,7 +246,8 @@ class Pdf(Exporter):
             f.write("\nstartxref\n{}\n%%EOF\n".format(xref_pos).encode())
 
     command_label = "q /F1 {size:.6f} Tf BT {x:.6f} {y:.6f} Td ({label}) Tj ET Q"
+    command_label_mirrored = "q /F1 {size:.6f} Tf BT -1 0 0 1 {x:.6f} {y:.6f} Tm ({label}) Tj ET Q"
     command_image = "q {0.x:.6f} 0 0 {0.y:.6f} 0 0 cm 1 0 0 -1 0 1 cm /{1} Do Q"
     command_sticker = "q /F1 {size:.6f} Tf {mat[0][0]:.6f} {mat[1][0]:.6f} {mat[0][1]:.6f} {mat[1][1]:.6f} {pos.x:.6f} {pos.y:.6f} cm BT {align:.6f} 0 Td ({label}) Tj ET Q"
-    command_arrow = "q /F1 {size:.6f} Tf BT {pos.x:.6f} {pos.y:.6f} Td ({index}) Tj ET {mat[0][0]:.6f} {mat[1][0]:.6f} {mat[0][1]:.6f} {mat[1][1]:.6f} {arrow_pos.x:.6f} {arrow_pos.y:.6f} cm 0 0 m 1 -1 l 0 -0.25 l -1 -1 l f Q"
+    command_arrow = "q /F1 {size:.6f} Tf BT {mat[0][0]:.6f} {mat[1][0]:.6f} {mat[0][1]:.6f} {mat[1][1]:.6f} {pos.x:.6f} {pos.y:.6f} Tm ({index}) Tj ET {arrow_mat[0][0]:.6f} {arrow_mat[1][0]:.6f} {arrow_mat[0][1]:.6f} {arrow_mat[1][1]:.6f} {arrow_pos.x:.6f} {arrow_pos.y:.6f} cm 0 0 m 1 -1 l 0 -0.25 l -1 -1 l f Q"
     command_number = "q /F1 {size:.6f} Tf {mat[0][0]:.6f} {mat[1][0]:.6f} {mat[0][1]:.6f} {mat[1][1]:.6f} {pos.x:.6f} {pos.y:.6f} cm BT ({label}) Tj ET Q"
